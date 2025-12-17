@@ -1,0 +1,426 @@
+---
+title: "Untitled"
+output: html_document
+date: "2025-11-26"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(dplyr) 
+library(ggplot2)
+```
+
+```{r}
+setwd("/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/")
+```
+
+Load Input Data
+```{r}
+input_w01 = read.csv('train/input_2023_w01.csv')
+input_w02 = read.csv('train/input_2023_w02.csv')
+input_w03 = read.csv('train/input_2023_w03.csv')
+input_w04 = read.csv('train/input_2023_w04.csv')
+input_w05 = read.csv('train/input_2023_w05.csv')
+input_w06 = read.csv('train/input_2023_w06.csv')
+input_w07 = read.csv('train/input_2023_w07.csv')
+input_w08 = read.csv('train/input_2023_w08.csv')
+input_w09 = read.csv('train/input_2023_w09.csv')
+input_w10 = read.csv('train/input_2023_w10.csv')
+input_w11 = read.csv('train/input_2023_w11.csv')
+input_w12 = read.csv('train/input_2023_w12.csv')
+input_w13 = read.csv('train/input_2023_w13.csv')
+input_w14 = read.csv('train/input_2023_w14.csv')
+input_w15 = read.csv('train/input_2023_w15.csv')
+input_w16 = read.csv('train/input_2023_w16.csv')
+input_w17 = read.csv('train/input_2023_w17.csv')
+input_w18 = read.csv('train/input_2023_w18.csv')
+```
+
+Input Training Data
+```{r}
+df_train <- bind_rows(input_w01, input_w02, input_w03, input_w04, input_w05, input_w06, input_w07, input_w08, input_w09, input_w10, input_w11, input_w12) %>%
+  filter(num_defense > 0)
+
+df_train <- df_train %>% 
+    mutate(game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""), 
+           ToLeft = play_direction == "left", 
+           x_std = ifelse(ToLeft, 120-x, x), 
+           y_std = ifelse(ToLeft, 160/3-y, y),
+           ball_land_x_std = ifelse(ToLeft, 120-ball_land_x, ball_land_x), 
+           ball_land_y_std = ifelse(ToLeft, 160/3-ball_land_y, ball_land_y),
+           o_std = ifelse(ToLeft, (o + 180) %% 360, o), 
+           dir_std = ifelse(ToLeft, (dir + 180) %% 360, dir)) %>%
+  mutate(o_radians = o_std * (pi/180), 
+         dir_radians = dir_std * (pi/180)) %>%
+  mutate(o_vx = sin(o_radians), 
+         o_vy = cos(o_radians), 
+         dir_vx = sin(dir_radians), 
+         dir_vy = cos(dir_radians), 
+         v_vx = s*sin(dir_radians), 
+         v_vy = s*cos(dir_radians), 
+         a_vx = a*sin(dir_radians), 
+         a_vy = a*cos(dir_radians)) %>%
+  mutate(offense_defense = ifelse(player_side == "Defense", 1, 0), 
+         is_passer = ifelse(player_role == "Passer", 1, 0)) %>%
+  mutate(
+    pos_group = case_when(
+      player_to_predict == "True" & player_side == "Offense" ~ 1,
+      player_position %in% c("QB") ~ 2,
+      player_position %in% c("RB", "FB", "HB") ~ 3, 
+      player_position %in% c("WR", "TE") ~ 4,
+      player_position %in% c("LT", "LG", "C", "RG", "RT", "T") ~ 5,
+
+      player_position %in% c("DE", "DT", "NT") ~ 6,
+      player_position %in% c("ILB", "OLB", "MLB", "LB") ~ 7,
+      player_position %in% c("CB", "FS", "SS", "S", "NB", "DB") ~ 8,
+
+      TRUE ~ 9   # default case to catch anything unexpected
+    )
+  ) %>%
+  group_by(game_id, play_id) %>%
+  mutate("max_frames" = max(frame_id), 
+         "min_frames" = min(frame_id), 
+         "num_players" = n_distinct(player_name)) %>%
+  ungroup() %>%
+  group_by(game_id, play_id, frame_id) %>%
+  mutate("num_defense" = sum(offense_defense), 
+         "num_offense" = num_players - num_defense) %>%
+  select(game_id, play_id, game_play_id, frame_id, nfl_id, player_name, player_position, player_role, play_direction, x_std, y_std, v_vx, v_vy, a_vx, a_vy, o_vx, o_vy, dir_vx, dir_vy, offense_defense, is_passer, pos_group, num_offense, num_defense, max_frames) %>%
+  arrange(pos_group)
+
+write.csv(df_train, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_train_tester.csv", row.names = FALSE)
+```
+
+Input Validation Data
+```{r}
+df_validation <- bind_rows(input_w13, input_w14, input_w15)
+
+df_validation <- df_validation %>% 
+    mutate(game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""), 
+           ToLeft = play_direction == "left", 
+           x_std = ifelse(ToLeft, 120-x, x), 
+           y_std = ifelse(ToLeft, 160/3-y, y),
+           ball_land_x_std = ifelse(ToLeft, 120-ball_land_x, ball_land_x), 
+           ball_land_y_std = ifelse(ToLeft, 160/3-ball_land_y, ball_land_y),
+           o_std = ifelse(ToLeft, (o + 180) %% 360, o), 
+           dir_std = ifelse(ToLeft, (dir + 180) %% 360, dir)) %>%
+  mutate(o_radians = o_std * (pi/180), 
+         dir_radians = dir_std * (pi/180)) %>%
+  mutate(o_vx = sin(o_radians), 
+         o_vy = cos(o_radians), 
+         dir_vx = sin(dir_radians), 
+         dir_vy = cos(dir_radians), 
+         v_vx = s*sin(dir_radians), 
+         v_vy = s*cos(dir_radians), 
+         a_vx = a*sin(dir_radians), 
+         a_vy = a*cos(dir_radians)) %>%
+  mutate(offense_defense = ifelse(player_side == "Defense", 1, 0), 
+         is_passer = ifelse(player_role == "Passer", 1, 0)) %>%
+  mutate(
+    pos_group = case_when(
+      player_to_predict == "True" & player_side == "Offense" ~ 1,
+      player_position %in% c("QB") ~ 2,
+      player_position %in% c("RB", "FB", "HB") ~ 3, 
+      player_position %in% c("WR", "TE") ~ 4,
+      player_position %in% c("LT", "LG", "C", "RG", "RT", "T") ~ 5,
+
+      player_position %in% c("DE", "DT", "NT") ~ 6,
+      player_position %in% c("ILB", "OLB", "MLB", "LB") ~ 7,
+      player_position %in% c("CB", "FS", "SS", "S", "NB", "DB") ~ 8,
+
+      TRUE ~ 9   # default case to catch anything unexpected
+    )
+  ) %>%
+  group_by(game_id, play_id) %>%
+  mutate("max_frames" = max(frame_id), 
+         "min_frames" = min(frame_id), 
+         "num_players" = n_distinct(player_name)) %>%
+  ungroup() %>%
+  group_by(game_id, play_id, frame_id) %>%
+  mutate("num_defense" = sum(offense_defense), 
+         "num_offense" = num_players - num_defense) %>%
+  select(game_id, play_id, game_play_id, frame_id, nfl_id, player_name, player_position, player_role, play_direction, x_std, y_std, v_vx, v_vy, a_vx, a_vy, o_vx, o_vy, dir_vx, dir_vy, offense_defense, is_passer, pos_group, num_offense, num_defense, max_frames) %>%
+  arrange(pos_group)
+
+write.csv(df_validation, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_validation_tester.csv", row.names = FALSE)
+```
+
+Input Testing Data
+```{r}
+df_tester <- bind_rows(input_w16, input_w17, input_w18)
+
+df_tester <- df_tester %>% 
+    mutate(game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""), 
+           ToLeft = play_direction == "left", 
+           x_std = ifelse(ToLeft, 120-x, x), 
+           y_std = ifelse(ToLeft, 160/3-y, y),
+           ball_land_x_std = ifelse(ToLeft, 120-ball_land_x, ball_land_x), 
+           ball_land_y_std = ifelse(ToLeft, 160/3-ball_land_y, ball_land_y),
+           o_std = ifelse(ToLeft, (o + 180) %% 360, o), 
+           dir_std = ifelse(ToLeft, (dir + 180) %% 360, dir)) %>%
+  mutate(o_radians = o_std * (pi/180), 
+         dir_radians = dir_std * (pi/180)) %>%
+  mutate(o_vx = sin(o_radians), 
+         o_vy = cos(o_radians), 
+         dir_vx = sin(dir_radians), 
+         dir_vy = cos(dir_radians), 
+         v_vx = s*sin(dir_radians), 
+         v_vy = s*cos(dir_radians), 
+         a_vx = a*sin(dir_radians), 
+         a_vy = a*cos(dir_radians)) %>%
+  mutate(offense_defense = ifelse(player_side == "Defense", 1, 0), 
+         is_passer = ifelse(player_role == "Passer", 1, 0)) %>%
+  mutate(
+    pos_group = case_when(
+      player_to_predict == "True" & player_side == "Offense" ~ 1,
+      player_position %in% c("QB") ~ 2,
+      player_position %in% c("RB", "FB", "HB") ~ 3, 
+      player_position %in% c("WR", "TE") ~ 4,
+      player_position %in% c("LT", "LG", "C", "RG", "RT", "T") ~ 5,
+
+      player_position %in% c("DE", "DT", "NT") ~ 6,
+      player_position %in% c("ILB", "OLB", "MLB", "LB") ~ 7,
+      player_position %in% c("CB", "FS", "SS", "S", "NB", "DB") ~ 8,
+
+      TRUE ~ 9   # default case to catch anything unexpected
+    )
+  ) %>%
+  group_by(game_id, play_id) %>%
+  mutate("max_frames" = max(frame_id), 
+         "min_frames" = min(frame_id), 
+         "num_players" = n_distinct(player_name)) %>%
+  ungroup() %>%
+  group_by(game_id, play_id, frame_id) %>%
+  mutate("num_defense" = sum(offense_defense), 
+         "num_offense" = num_players - num_defense) %>%
+  select(game_id, play_id, game_play_id, frame_id, nfl_id, player_name, player_position, player_role, play_direction, x_std, y_std, v_vx, v_vy, a_vx, a_vy, o_vx, o_vy, dir_vx, dir_vy, offense_defense, is_passer, pos_group, num_offense, num_defense, max_frames) %>%
+  arrange(pos_group)
+
+write.csv(df_tester, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_test_tester.csv", row.names = FALSE)
+```
+
+Combine the data frames into 1 
+```{r}
+df_all <- bind_rows(df_train, df_validation, df_tester)
+```
+
+Import Output Data
+```{r}
+output_w01 = read.csv('train/output_2023_w01.csv')
+output_w02 = read.csv('train/output_2023_w02.csv')
+output_w03 = read.csv('train/output_2023_w03.csv')
+output_w04 = read.csv('train/output_2023_w04.csv')
+output_w05 = read.csv('train/output_2023_w05.csv')
+output_w06 = read.csv('train/output_2023_w06.csv')
+output_w07 = read.csv('train/output_2023_w07.csv')
+output_w08 = read.csv('train/output_2023_w08.csv')
+output_w09 = read.csv('train/output_2023_w09.csv')
+output_w10 = read.csv('train/output_2023_w10.csv')
+output_w11 = read.csv('train/output_2023_w11.csv')
+output_w12 = read.csv('train/output_2023_w12.csv')
+output_w13 = read.csv('train/output_2023_w13.csv')
+output_w14 = read.csv('train/output_2023_w14.csv')
+output_w15 = read.csv('train/output_2023_w15.csv')
+output_w16 = read.csv('train/output_2023_w16.csv')
+output_w17 = read.csv('train/output_2023_w17.csv')
+output_w18 = read.csv('train/output_2023_w18.csv')
+```
+
+Output Training Data
+```{r}
+df_train_output <- bind_rows(output_w01, output_w02, output_w03, output_w04, output_w05, output_w06, output_w07, output_w08, output_w09, output_w10, output_w11, output_w12) %>%
+  filter(game_play_id != 20231126064180) # game with no defenders
+
+features <- df_train %>%
+  select(game_id, play_id, frame_id, play_direction, nfl_id, player_name, player_position, player_role) 
+
+df_train_output <- df_train_output %>%
+  left_join(features, by = c("game_id", "play_id", "frame_id", "nfl_id")) %>%
+  filter(player_role == "Targeted Receiver") %>%
+  mutate(game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""), 
+           ToLeft = play_direction == "left", 
+           x_std = ifelse(ToLeft, 120-x, x), 
+           y_std = ifelse(ToLeft, 160/3-y, y)) %>%
+  select(game_id, play_direction, frame_id, game_play_id, nfl_id, x_std, y_std)
+
+write.csv(df_train_output, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_train_output_tester.csv", row.names = FALSE)
+```
+
+Output Validation Data
+```{r}
+df_validation_output <- bind_rows(output_w13, output_w14, output_w15)
+
+features <- df_validation %>%
+  select(game_id, play_id, frame_id, play_direction, nfl_id, player_name, player_position, player_role) 
+
+df_validation_output <- df_validation_output %>%
+  left_join(features, by = c("game_id", "play_id", "frame_id", "nfl_id")) %>%
+  filter(player_role == "Targeted Receiver") %>%
+  mutate(game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""), 
+           ToLeft = play_direction == "left", 
+           x_std = ifelse(ToLeft, 120-x, x), 
+           y_std = ifelse(ToLeft, 160/3-y, y)) %>%
+  select(game_id, play_direction, frame_id, game_play_id, nfl_id, x_std, y_std)
+
+write.csv(df_validation_output, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_validation_output_tester.csv", row.names = FALSE)
+
+```
+
+Output Testing Data
+```{r}
+df_tester_output <- bind_rows(output_w16, output_w17, output_w18)
+
+features <- df_tester %>%
+  select(game_id, play_id, frame_id, play_direction, nfl_id, player_name, player_position, player_role) 
+
+df_tester_output <- df_tester_output %>%
+  left_join(features, by = c("game_id", "play_id", "frame_id", "nfl_id")) %>%
+  filter(player_role == "Targeted Receiver") %>%
+  mutate(game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""), 
+           ToLeft = play_direction == "left", 
+           x_std = ifelse(ToLeft, 120-x, x), 
+           y_std = ifelse(ToLeft, 160/3-y, y)) %>%
+  select(game_id, play_direction, frame_id, game_play_id, nfl_id, x_std, y_std)
+
+write.csv(df_tester_output, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_test_output_tester.csv", row.names = FALSE)
+```
+
+Combining Data sets into 1
+```{r}
+df_output_all <- bind_rows(df_train_output, df_validation_output, df_train_output)
+```
+
+Results Data
+```{r}
+results_train = read.csv('results_df_train.csv')
+results_validation = read.csv('results_df_validation.csv')
+results_test = read.csv('results_df_test.csv')
+
+df_train_new <- df_train %>%
+  filter(frame_id == 1, offense_defense == 1) %>%
+  group_by(game_play_id) %>%
+  mutate(index = row_number(), 
+         new_index = index + 10) %>%
+  select(game_id, play_id, game_play_id, player_name, player_position, index, new_index)
+
+df_validation_new <- df_validation %>%
+  filter(frame_id == 1, offense_defense == 1) %>%
+  group_by(game_play_id) %>%
+  mutate(index = row_number(), 
+         new_index = index + 10) %>%
+  select(game_id, play_id, game_play_id, player_name, player_position, index, new_index)
+
+df_test_new <- df_tester %>%
+  filter(frame_id == 1, offense_defense == 1) %>%
+  group_by(game_play_id) %>%
+  mutate(index = row_number(), 
+         new_index = index + 10) %>%
+  select(game_id, play_id, game_play_id, player_name, player_position, index, new_index)
+
+df_train_pressure_score <- results_train %>%
+  select(dataset_idx, pressure_score)
+df_validation_pressure_score <- results_validation %>%
+  select(dataset_idx, pressure_score)
+df_test_pressure_score <- results_test %>%
+  select(dataset_idx, pressure_score)
+
+train_games = data.frame("game_play_id" = unique(df_train$game_play_id))
+df_train_def <- results_train %>%
+  select(Defender1, Defender2, Defender3) %>%
+  cbind(train_games) %>%
+  gather(key = "Defender", value = "new_index", Defender1:Defender3) %>%
+  left_join(df_train_new, by = c("game_play_id", "new_index")) %>%
+  select(game_play_id, player_name, Defender) %>%
+  pivot_wider(names_from = Defender, values_from = player_name)
+
+validation_games = data.frame("game_play_id" = unique(df_validation$game_play_id))
+df_validation_def <- results_validation %>%
+  select(Defender1, Defender2, Defender3) %>%
+  cbind(validation_games) %>%
+  gather(key = "Defender", value = "new_index", Defender1:Defender3) %>%
+  left_join(df_train_new, by = c("game_play_id", "new_index")) %>%
+  select(game_play_id, player_name, Defender) %>%
+  pivot_wider(names_from = Defender, values_from = player_name)
+
+test_games = data.frame("game_play_id" = unique(df_tester$game_play_id))
+df_test_def <- results_test %>%
+  select(Defender1, Defender2, Defender3) %>%
+  cbind(test_games) %>%
+  gather(key = "Defender", value = "new_index", Defender1:Defender3) %>%
+  left_join(df_train_new, by = c("game_play_id", "new_index")) %>%
+  select(game_play_id, player_name, Defender) %>%
+  pivot_wider(names_from = Defender, values_from = player_name)
+
+df_results_all <- bind_rows(df_train_def, df_validation_def, df_test_def)
+```
+
+Supplemental Data 
+```{r}
+df_passers <- df_all %>%
+  filter(frame_id == 1, player_role == "Passer") %>%
+  select(game_id, play_id, frame_id, game_play_id, player_name)
+colnames(df_passers)[5] <- "QB_Name"
+
+df_receivers <- df_all %>%
+  filter(frame_id == 1, player_role == "Targeted Receiver") %>%
+  left_join(df_passers, by = c("game_id", "play_id", "frame_id", "game_play_id")) %>%
+  ungroup() %>%
+  select(game_id, play_id, game_play_id, player_name, QB_Name, nfl_id)
+
+supp = read.csv("supplementary_data.csv")
+
+supp <- supp %>%
+  mutate(downL = case_when(
+    down == 1 ~ "First down", 
+    down == 2 ~ "Second down", 
+    down == 3 ~ "Third down", 
+    down == 4 ~ "Forth down"
+  ), 
+  team_coverage_man_zoneL = case_when(
+    team_coverage_man_zone == "ZONE_COVERAGE" ~ "Zone",
+    team_coverage_man_zone == "MAN_COVERAGE" ~ "Man", 
+    .default = "NA"
+  ),
+  team_coverage_typeL = case_when(
+    team_coverage_type == "COVER_2_ZONE" ~ "Cover 2",
+    team_coverage_type == "COVER_3_ZONE" ~ "Cover 3",
+    team_coverage_type == "COVER_4_ZONE" ~ "Cover 4",
+    team_coverage_type == "COVER_6_ZONE" ~ "Cover 6",
+    team_coverage_type == "COVER_1_MAN" ~ "Cover 1",
+    team_coverage_type == "COVER_0_MAN" ~ "Cover 0",
+    team_coverage_type == "COVER_2_MAN" ~ "Cover 2",
+    team_coverage_type == "PREVENT" ~ "Prevent",
+    .default = "NA"
+  ),
+  quarterL = case_when(
+    quarter == 1 ~ "first quarter", 
+    quarter == 2 ~ "second quarter", 
+    quarter == 3 ~ "third quarter", 
+    quarter == 4 ~ "forth quarter"
+  ), 
+  play_actionL = case_when(
+    play_action == FALSE ~ "no play action", 
+    play_action == TRUE ~ "play action"
+  ), 
+  pass_resultL = case_when(
+    pass_result == "C" ~ "complete", 
+    pass_result == "I" ~ "incomplete",
+    pass_result == "IN" ~ "intercepted"
+  ), 
+  game_play_id = paste(as.character(game_id), as.character(play_id), sep = ""))
+
+new_supp <- df_receivers %>%
+  left_join(supp, by = c("game_id", "play_id", "game_play_id")) %>%
+  left_join(df_results_all, by = "game_play_id") %>%
+  mutate(player_name_id = paste(player_name, as.character(nfl_id), sep = "_")) %>%
+  mutate(play_context = paste(downL, " and ", yards_to_go, " on the ", yardline_side, " ", yardline_number, " yard line. ", game_clock, " left to go in the ", quarterL, ". ", possession_team, " offense lines up against the ", defensive_team, " defense. ", possession_team, " is in ", offense_formation, " with a ", receiver_alignment, " receiver alignment, ", play_actionL, ", and ", dropback_type, " quarterback drop back. ", defensive_team, " is in ", team_coverage_typeL, " ", team_coverage_man_zoneL, ". ", "The pass was ", pass_resultL, " from ", QB_Name, " to ", player_name, " for ", pre_penalty_yards_gained, " yards on a ", route_of_targeted_receiver, " route. ", Defender1, ", ", Defender2, ", and ", Defender3, " were putting defensive pressure on receiver ", player_name, sep = ""))
+
+write.csv(new_supp, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_supplementary.csv", row.names = FALSE)
+
+supp_tester <- new_supp %>%
+  filter(game_play_id == 2023090700101 | game_play_id == 2023090700194)
+write.csv(supp_tester, file = "/Users/daniellecabel/Downloads/nfl-big-data-bowl-2026-analytics/df_supp_test.csv", row.names = FALSE)
+```
